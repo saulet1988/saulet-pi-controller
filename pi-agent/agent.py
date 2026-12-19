@@ -320,6 +320,7 @@ class Handler(BaseHTTPRequestHandler):
         return "" if r == "." else r
 
     def _drain(self):
+        self._body_started = True
         n = int(self.headers.get("Content-Length") or 0)
         while n > 0:
             chunk = self.rfile.read(min(CHUNK, n))
@@ -329,6 +330,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- despacho ----
     def _dispatch(self, method):
+        self._body_started = False
         try:
             if not self._client_allowed():
                 self._drain()
@@ -340,7 +342,12 @@ class Handler(BaseHTTPRequestHandler):
             route = getattr(self, "_route_" + method.lower())
             route(path, q)
         except ApiError as e:
-            self._drain() if method in ("PUT", "POST") else None
+            if method in ("PUT", "POST"):
+                if getattr(self, "_body_started", False):
+                    # El cuerpo quedó a medias: cerramos para no mezclarlo con otra petición.
+                    self.close_connection = True
+                else:
+                    self._drain()
             self._send_json(e.status, {"ok": False, "error": e.message})
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -409,6 +416,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(413, "Archivo demasiado grande")
         tmp = dest + ".part"
         written = 0
+        self._body_started = True
         try:
             with open(tmp, "wb") as f:
                 if chunked:
