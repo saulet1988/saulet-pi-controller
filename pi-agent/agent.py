@@ -14,10 +14,13 @@ Pi 400 que en una Pi 3 A+ con 512 MB. Expone una API HTTP con token:
   PUT    /api/files/upload?path=<carpeta>&name=<nombre>  -> subir (cuerpo = bytes)
   POST   /api/files/mkdir?path=<carpeta>&name=<nombre>   -> crear carpeta
   DELETE /api/files?path=<ruta>         -> borrar un archivo o carpeta vacía
+  POST   /api/pair?code=<6 cifras>      -> emparejar: devuelve el token (sin token)
+
+Además responde por UDP (puerto 8766) a las búsquedas de la app en la red local.
 
 Solo ejecuta las acciones escritas en config.json: nunca comandos libres.
-Por defecto solo acepta conexiones de Tailscale (100.64.0.0/10) y de la
-propia Pi.
+Acepta conexiones de Tailscale (100.64.0.0/10), de la propia Pi y, si
+"allow_lan" está activo, de la red local de casa.
 """
 
 import hmac
@@ -34,12 +37,15 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CONFIG_PATH = os.environ.get(
     "SAULET_PI_CONFIG",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"),
 )
 CHUNK = 64 * 1024
+LAN_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fe80::/10", "fc00::/7"]
+TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+DISCOVER_MAGIC = b"SAULET_DISCOVER?"
 
 DEFAULT_CONFIG = {
     "name": "",
@@ -47,6 +53,10 @@ DEFAULT_CONFIG = {
     "bind": "0.0.0.0",
     "token": "",
     "allowed_networks": ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"],
+    "allow_lan": True,
+    "discovery": True,
+    "discovery_port": 8766,
+    "pair_code": "",
     "files_root": "/home/pi",
     "max_upload_mb": 2048,
     "services": [],
@@ -65,7 +75,10 @@ def load_config(path=CONFIG_PATH):
     cfg.update(data)
     if not cfg.get("token") or len(cfg["token"]) < 16:
         sys.exit("config.json: 'token' falta o es demasiado corto (mínimo 16 caracteres).")
-    cfg["_networks"] = [ipaddress.ip_network(n, strict=False) for n in cfg["allowed_networks"]]
+    nets = list(cfg["allowed_networks"])
+    if cfg.get("allow_lan"):
+        nets += LAN_NETWORKS
+    cfg["_networks"] = [ipaddress.ip_network(n, strict=False) for n in nets]
     cfg["_root"] = os.path.realpath(os.path.expanduser(cfg["files_root"]))
     cfg["_actions"] = {a["id"]: a for a in cfg.get("actions", []) if "id" in a and "command" in a}
     return cfg
@@ -182,6 +195,94 @@ def ip_addresses():
     return addrs
 
 
+def split_ips(ips):
+    """Separa la IP de Tailscale de las de la red local."""
+    lan, ts = [], None
+    for ip in ips:
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if a.version == 4 and a in TAILSCALE_NET:
+            ts = ts or ip
+        elif a.version == 4 and not a.is_loopback:
+            lan.append(ip)
+    return lan, ts
+
+
+def model_name():
+    return _read("/proc/device-tree/model").replace("\x00", "").strip() or platform.machine()
+
+
+def identity(cfg):
+    """Lo que la Pi cuenta de sí misma al ser encontrada (nunca el token)."""
+    lan, ts = split_ips(ip_addresses())
+    return {
+        "agent": "saulet-pi",
+        "version": VERSION,
+        "name": cfg.get("name") or socket.gethostname(),
+        "hostname": socket.gethostname(),
+        "model": model_name(),
+        "port": int(cfg["port"]),
+        "lan_ips": lan,
+        "tailscale_ip": ts,
+        "pairing": bool(cfg.get("pair_code")),
+    }
+
+
+class Pairing:
+    """Emparejado con código de 6 cifras, con bloqueo tras varios fallos."""
+    MAX_FAILS = 5
+    LOCK_S = 600
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.fails = 0
+        self.locked_until = 0.0
+
+    def check(self, cfg, code):
+        with self.lock:
+            now = time.time()
+            if now < self.locked_until:
+                mins = int((self.locked_until - now) // 60) + 1
+                raise ApiError(429, f"Demasiados intentos. Espera {mins} min.")
+            expected = str(cfg.get("pair_code") or "")
+            if not expected:
+                raise ApiError(403, "El emparejado con código está desactivado en esta Pi")
+            if hmac.compare_digest(code.strip().encode(), expected.encode()):
+                self.fails = 0
+                return True
+            self.fails += 1
+            if self.fails >= self.MAX_FAILS:
+                self.fails = 0
+                self.locked_until = now + self.LOCK_S
+            time.sleep(1.0)
+            raise ApiError(401, "Código incorrecto")
+
+
+def discovery_responder(cfg):
+    """Contesta a las búsquedas de la app por UDP en la red local."""
+    port = int(cfg.get("discovery_port", 8766))
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", port))
+    except OSError as e:
+        print(f"Búsqueda por Wi-Fi desactivada: no puedo abrir el puerto UDP {port} ({e})", flush=True)
+        return
+    while True:
+        try:
+            data, addr = sock.recvfrom(512)
+            if not data.startswith(DISCOVER_MAGIC):
+                continue
+            ip = ipaddress.ip_address(addr[0])
+            if not any(ip in n for n in cfg["_networks"] if n.version == ip.version):
+                continue
+            sock.sendto(json.dumps(identity(cfg), ensure_ascii=False).encode("utf-8"), addr)
+        except Exception:
+            time.sleep(0.2)
+
+
 def service_states(names):
     result = []
     if not names or not shutil.which("systemctl"):
@@ -209,7 +310,7 @@ def build_status(cfg, cpu):
     except OSError:
         load = [0, 0, 0]
     du = shutil.disk_usage("/")
-    model = _read("/proc/device-tree/model").replace("\x00", "").strip() or platform.machine()
+    model = model_name()
     return {
         "name": cfg.get("name") or socket.gethostname(),
         "hostname": socket.gethostname(),
@@ -338,6 +439,14 @@ class Handler(BaseHTTPRequestHandler):
             path, q = self._query()
             if path == "/api/ping" and method == "GET":
                 return self._send_json(200, {"ok": True, "agent": "saulet-pi", "version": VERSION})
+            if path == "/api/identity" and method == "GET":
+                return self._send_json(200, identity(self.cfg))
+            if path == "/api/pair" and method == "POST":
+                self._drain()
+                self.server.pairing.check(self.cfg, q.get("code", ""))
+                info = identity(self.cfg)
+                info["token"] = self.cfg["token"]
+                return self._send_json(200, info)
             self._check_auth()
             route = getattr(self, "_route_" + method.lower())
             route(path, q)
@@ -528,6 +637,9 @@ def main():
     server.daemon_threads = True
     server.cfg = cfg
     server.cpu = CpuSampler()
+    server.pairing = Pairing()
+    if cfg.get("discovery"):
+        threading.Thread(target=discovery_responder, args=(cfg,), daemon=True).start()
     print(f"Saulet Pi Controller {VERSION} escuchando en {cfg['bind']}:{cfg['port']} · archivos: {cfg['_root']}", flush=True)
     try:
         server.serve_forever()

@@ -19,14 +19,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -70,6 +74,7 @@ fun PiListScreen(
     onOpen: (PiDevice) -> Unit,
     onSave: (PiDevice) -> Unit,
     onCustomize: (PiDevice) -> Unit,
+    onSearch: () -> Unit,
     onDelete: (PiDevice) -> Unit,
 ) {
     var editing by remember { mutableStateOf<PiDevice?>(null) }
@@ -90,6 +95,9 @@ fun PiListScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                },
+                actions = {
+                    IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar Raspberry Pi cerca") }
                 },
             )
         },
@@ -112,10 +120,16 @@ fun PiListScreen(
                 Text("Saulet Pi Controller", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Todavía no hay ninguna Pi.\n\nInstala el agente en cada Raspberry y pulsa «Añadir Pi» " +
-                        "con la dirección y el token que te muestra el instalador.",
+                    "Todavía no hay ninguna Pi.\n\nInstala el agente en cada Raspberry y búscalas por Wi‑Fi " +
+                        "o Bluetooth. También puedes añadirlas a mano con «Añadir Pi».",
                     style = MaterialTheme.typography.bodyLarge,
                 )
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = onSearch) {
+                    Icon(Icons.Default.Search, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Buscar Raspberry Pi")
+                }
             }
         } else {
             LazyColumn(
@@ -237,6 +251,7 @@ private fun PiCard(
 private fun EditPiDialog(initial: PiDevice?, onDismiss: () -> Unit, onSave: (PiDevice) -> Unit) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var host by remember { mutableStateOf(initial?.host ?: "") }
+    var altHost by remember { mutableStateOf(initial?.altHost ?: "") }
     var port by remember { mutableStateOf((initial?.port ?: 8765).toString()) }
     var token by remember { mutableStateOf(initial?.token ?: "") }
     var showToken by remember { mutableStateOf(false) }
@@ -248,7 +263,8 @@ private fun EditPiDialog(initial: PiDevice?, onDismiss: () -> Unit, onSave: (PiD
         val p = port.toIntOrNull() ?: return null
         if (host.isBlank() || token.isBlank()) return null
         return (initial ?: PiDevice(name = "", host = "", token = "")).copy(
-            name = name.ifBlank { host.trim() }, host = host.trim(), port = p, token = token.trim(),
+            name = name.ifBlank { host.trim() }, host = host.trim(), altHost = altHost.trim(), port = p,
+            token = token.trim(),
         )
     }
 
@@ -256,10 +272,13 @@ private fun EditPiDialog(initial: PiDevice?, onDismiss: () -> Unit, onSave: (PiD
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Añadir Pi" else "Editar Pi") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Nombre (p. ej. Pi 400)") }, singleLine = true)
                 OutlinedTextField(host, { host = it }, label = { Text("Dirección Tailscale") },
                     placeholder = { Text("pi400 o 100.x.y.z") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                OutlinedTextField(altHost, { altHost = it }, label = { Text("Dirección en casa (opcional)") },
+                    placeholder = { Text("192.168.1.x") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 OutlinedTextField(port, { port = it.filter(Char::isDigit) }, label = { Text("Puerto") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))

@@ -21,6 +21,7 @@ import com.saulet.picontroller.data.PiStore
 import com.saulet.picontroller.ui.CustomizeScreen
 import com.saulet.picontroller.ui.DetailScreen
 import com.saulet.picontroller.ui.PiListScreen
+import com.saulet.picontroller.ui.SearchScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +41,7 @@ private fun App(store: PiStore) {
     var pis by remember { mutableStateOf(store.load()) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var customizeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
 
     fun save(pi: PiDevice) {
         val list = if (pis.any { it.id == pi.id }) pis.map { if (it.id == pi.id) pi else it } else pis + pi
@@ -50,6 +52,14 @@ private fun App(store: PiStore) {
     val customizing = pis.firstOrNull { it.id == customizeId }
     val open = pis.firstOrNull { it.id == openId }
     when {
+        searching -> {
+            BackHandler { searching = false }
+            SearchScreen(
+                existing = pis,
+                onAdd = { pi -> save(pi); searching = false },
+                onBack = { searching = false },
+            )
+        }
         customizing != null -> {
             BackHandler { customizeId = null }
             CustomizeScreen(pi = customizing, onChange = ::save, onBack = { customizeId = null })
@@ -63,6 +73,7 @@ private fun App(store: PiStore) {
             onOpen = { openId = it.id },
             onSave = ::save,
             onCustomize = { customizeId = it.id },
+            onSearch = { searching = true },
             onDelete = { pi ->
                 pis = pis.filterNot { it.id == pi.id }
                 store.save(pis)

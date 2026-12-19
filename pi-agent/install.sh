@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Instala el agente Saulet Pi Controller como servicio de systemd.
+# Instala el agente de Saulet Pi Controller como servicio de systemd.
 # Uso:  sudo ./install.sh            (desde la carpeta pi-agent)
+#       sudo ./install.sh --sin-bluetooth   (no instala la señal Bluetooth)
 set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then
   echo "Ejecuta con sudo:  sudo ./install.sh" >&2
   exit 1
 fi
+
+WITH_BT=1
+[[ "${1:-}" == "--sin-bluetooth" ]] && WITH_BT=0
 
 RUN_USER="${SUDO_USER:-pi}"
 RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
@@ -18,21 +22,33 @@ command -v python3 >/dev/null || { echo "Falta python3: sudo apt install python3
 echo "==> Copiando el agente a $DEST"
 install -d -m 755 "$DEST"
 install -m 755 "$SRC/agent.py" "$DEST/agent.py"
+install -m 755 "$SRC/ble_advertise.py" "$DEST/ble_advertise.py"
 
 if [[ ! -f "$DEST/config.json" ]]; then
-  echo "==> Creando config.json con un token nuevo"
-  TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-  python3 - "$SRC/config.example.json" "$DEST/config.json" "$TOKEN" "$RUN_HOME" "$(hostname)" <<'PY'
-import json, sys
-src, dst, token, home, host = sys.argv[1:]
+  echo "==> Creando config.json con un token y un código de emparejado nuevos"
+  python3 - "$SRC/config.example.json" "$DEST/config.json" "$RUN_HOME" "$(hostname)" <<'PY'
+import json, secrets, sys
+src, dst, home, host = sys.argv[1:]
 cfg = json.load(open(src, encoding="utf-8"))
-cfg["token"] = token
+cfg["token"] = secrets.token_urlsafe(32)
+cfg["pair_code"] = f"{secrets.randbelow(10**6):06d}"
 cfg["files_root"] = home
 cfg["name"] = host
 json.dump(cfg, open(dst, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 PY
 else
-  echo "==> config.json ya existe: lo conservo"
+  echo "==> config.json ya existe: lo conservo y añado lo nuevo si falta"
+  python3 - "$DEST/config.json" <<'PY'
+import json, secrets, sys
+p = sys.argv[1]
+cfg = json.load(open(p, encoding="utf-8"))
+cfg.setdefault("allow_lan", True)
+cfg.setdefault("discovery", True)
+cfg.setdefault("discovery_port", 8766)
+if not cfg.get("pair_code"):
+    cfg["pair_code"] = f"{secrets.randbelow(10**6):06d}"
+json.dump(cfg, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+PY
 fi
 # Solo root puede editar la configuración (las acciones se ejecutan con tu usuario)
 chown root:"$RUN_USER" "$DEST/config.json"
@@ -64,29 +80,76 @@ Nice=5
 WantedBy=multi-user.target
 EOF
 
+BT_STATE="no instalada"
+if [[ $WITH_BT -eq 1 ]]; then
+  if [[ -d /sys/class/bluetooth ]] && ls /sys/class/bluetooth/ 2>/dev/null | grep -q hci; then
+    echo "==> Preparando la señal Bluetooth"
+    if ! python3 -c "import dbus, gi" 2>/dev/null; then
+      apt-get install -y python3-dbus python3-gi >/dev/null || echo "   (no pude instalar python3-dbus/python3-gi; la señal Bluetooth no funcionará)"
+    fi
+    command -v rfkill >/dev/null && rfkill unblock bluetooth || true
+    cat > /etc/systemd/system/saulet-pi-ble.service <<EOF
+[Unit]
+Description=Saulet Pi Controller (señal Bluetooth para encontrar la Pi)
+After=bluetooth.service network-online.target
+Requires=bluetooth.service
+
+[Service]
+ExecStart=/usr/bin/python3 $DEST/ble_advertise.py
+Environment=SAULET_PI_CONFIG=$DEST/config.json
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    BT_STATE="activa"
+  else
+    echo "==> Esta Pi no tiene Bluetooth activo: me salto la señal Bluetooth"
+  fi
+fi
+
+echo "==> Creando el comando saulet-pi-info"
+cat > /usr/local/bin/saulet-pi-info <<EOF
+#!/bin/sh
+# Muestra los datos para añadir esta Pi a la app.
+exec sudo python3 - <<'PY'
+import json, subprocess
+c = json.load(open("$DEST/config.json"))
+ips = subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split()
+ts = [i for i in ips if i.startswith("100.")]
+lan = [i for i in ips if not i.startswith("100.") and ":" not in i]
+print()
+print("  Saulet Pi Controller ·", c.get("name"))
+print("  Código de emparejado:", c.get("pair_code") or "(desactivado)")
+print("  Dirección Tailscale: ", ", ".join(ts) or "(Tailscale no activo)")
+print("  Dirección en casa:   ", ", ".join(lan) or "-")
+print("  Puerto:              ", c.get("port"))
+print("  Token:               ", c.get("token"))
+print()
+PY
+EOF
+chmod 755 /usr/local/bin/saulet-pi-info
+
 systemctl daemon-reload
 systemctl enable --now saulet-pi.service
+systemctl restart saulet-pi.service
+if [[ -f /etc/systemd/system/saulet-pi-ble.service ]]; then
+  systemctl enable --now saulet-pi-ble.service || true
+  systemctl restart saulet-pi-ble.service || true
+fi
 sleep 1
-
-TOKEN_NOW="$(python3 -c "import json;print(json.load(open('$DEST/config.json'))['token'])")"
-PORT_NOW="$(python3 -c "import json;print(json.load(open('$DEST/config.json'))['port'])")"
-TS_IP="$(command -v tailscale >/dev/null && tailscale ip -4 2>/dev/null | head -n1 || true)"
 
 echo
 echo "================================================================"
 echo " Saulet Pi Controller instalado y en marcha."
-echo
-if [[ -n "$TS_IP" ]]; then
-  echo "  Dirección (Tailscale): $TS_IP   o   $(hostname)"
-else
-  echo "  Tailscale no está instalado o no ha iniciado sesión todavía:"
-  echo "    curl -fsSL https://tailscale.com/install.sh | sh"
-  echo "    sudo tailscale up"
+echo " Señal Bluetooth: $BT_STATE"
+/usr/local/bin/saulet-pi-info
+if ! command -v tailscale >/dev/null; then
+  echo "  Para usarla fuera de casa instala Tailscale:"
+  echo "    curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up"
+  echo
 fi
-echo "  Puerto: $PORT_NOW"
-echo "  Token:  $TOKEN_NOW"
-echo
-echo "  Mete estos datos en la app (botón +)."
-echo "  Estado del servicio:  systemctl status saulet-pi"
-echo "  Editar acciones:      sudo nano $DEST/config.json && sudo systemctl restart saulet-pi"
+echo "  En la app: pulsa la lupa (Buscar), toca esta Pi y escribe el código."
+echo "  Ver estos datos otra vez:  saulet-pi-info"
 echo "================================================================"

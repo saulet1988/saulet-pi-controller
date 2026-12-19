@@ -3,10 +3,22 @@
   "port": 8765,
   "bind": "0.0.0.0",
   "token": "CAMBIAR-POR-UN-TOKEN-LARGO",
-  "allowed_networks": ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"],
+  "allowed_networks": [
+    "100.64.0.0/10",
+    "fd7a:115c:a1e0::/48",
+    "127.0.0.0/8",
+    "::1/128"
+  ],
+  "allow_lan": true,
+  "discovery": true,
+  "discovery_port": 8766,
+  "pair_code": "CAMBIAR-6-CIFRAS",
   "files_root": "/home/pi",
   "max_upload_mb": 2048,
-  "services": ["ssh", "tailscaled"],
+  "services": [
+    "ssh",
+    "tailscaled"
+  ],
   "actions": [
     {
       "id": "reboot",

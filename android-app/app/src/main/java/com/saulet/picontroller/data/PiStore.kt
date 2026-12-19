@@ -17,6 +17,8 @@ data class PiDevice(
     val host: String,
     val port: Int = 8765,
     val token: String,
+    /** Segunda dirección (p. ej. la IP de casa si [host] es la de Tailscale). */
+    val altHost: String = "",
     val hidden: Set<String> = emptySet(),
 ) {
     fun shows(key: String): Boolean = key !in hidden
@@ -39,6 +41,7 @@ class PiStore(context: Context) {
                     host = o.getString("host"),
                     port = o.optInt("port", 8765),
                     token = o.getString("token"),
+                    altHost = o.optString("altHost", ""),
                     hidden = if (h == null) emptySet() else (0 until h.length()).map { h.getString(it) }.toSet(),
                 )
             }
@@ -57,6 +60,7 @@ class PiStore(context: Context) {
                     .put("host", p.host)
                     .put("port", p.port)
                     .put("token", p.token)
+                    .put("altHost", p.altHost)
                     .put("hidden", JSONArray(p.hidden.toList()))
             )
         }

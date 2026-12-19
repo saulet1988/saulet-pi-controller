@@ -46,13 +46,22 @@ data class ActionResult(val ok: Boolean, val code: Int?, val output: String)
 
 data class FileEntry(val name: String, val isDir: Boolean, val size: Long, val mtime: Long)
 
+data class PairResult(val token: String, val name: String, val hostname: String, val tailscaleIp: String?)
+
 data class DirListing(val path: String, val root: String, val entries: List<FileEntry>)
 
 /** Cliente de la API del agente que corre en cada Pi. */
 class PiApi(private val pi: PiDevice) {
 
+    /** Direcciones de la Pi, empezando por la última que funcionó. */
+    private fun orderedHosts(): List<String> {
+        val all = listOf(pi.host, pi.altHost).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val good = lastGood[pi.id]
+        return if (good != null && good in all) listOf(good) + (all - good) else all
+    }
+
     private fun baseUrl(): String {
-        val h = pi.host.trim()
+        val h = currentHost.get() ?: pi.host.trim()
         val host = if (h.contains(':') && !h.startsWith("[")) "[$h]" else h
         return "http://$host:${pi.port}"
     }
@@ -67,7 +76,7 @@ class PiApi(private val pi: PiDevice) {
             "?" + query.entries.joinToString("&") { "${Uri.encode(it.key)}=${Uri.encode(it.value)}" }
         val conn = URL(baseUrl() + path + qs).openConnection() as HttpURLConnection
         conn.requestMethod = method
-        conn.connectTimeout = 6_000
+        conn.connectTimeout = 5_000
         conn.readTimeout = readTimeoutMs
         conn.setRequestProperty("Authorization", "Bearer ${pi.token.trim()}")
         conn.setRequestProperty("Accept", "application/json")
@@ -92,19 +101,42 @@ class PiApi(private val pi: PiDevice) {
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
-        try {
-            block()
-        } catch (e: ApiException) {
-            throw e
-        } catch (e: java.net.SocketTimeoutException) {
-            throw ApiException("Sin respuesta (tiempo agotado)")
-        } catch (e: java.net.ConnectException) {
-            throw ApiException("No se puede conectar. ¿Está encendida y con Tailscale activo?")
-        } catch (e: java.net.UnknownHostException) {
-            throw ApiException("No encuentro \"${pi.host}\". Revisa la dirección o activa Tailscale en el móvil.")
-        } catch (e: java.io.IOException) {
-            throw ApiException("Error de red: ${e.message ?: e.javaClass.simpleName}")
+        val hosts = orderedHosts()
+        var failure: Exception? = null
+        for (h in hosts) {
+            currentHost.set(h)
+            try {
+                val result = block()
+                lastGood[pi.id] = h
+                return@withContext result
+            } catch (e: java.io.IOException) {
+                // Si no llega a conectar, la petición no salió: se puede probar la otra dirección.
+                if (!isConnectFailure(e)) throw friendly(e)
+                failure = e
+            } catch (e: ApiException) {
+                throw e
+            } finally {
+                currentHost.remove()
+            }
         }
+        throw friendly(failure ?: java.io.IOException("Sin dirección"))
+    }
+
+    private fun isConnectFailure(e: java.io.IOException): Boolean = when (e) {
+        is java.net.ConnectException, is java.net.UnknownHostException, is java.net.NoRouteToHostException -> true
+        is java.net.SocketTimeoutException -> e.message?.contains("connect", ignoreCase = true) == true
+        else -> false
+    }
+
+    private fun friendly(e: Exception): Exception = when (e) {
+        is ApiException -> e
+        is java.net.SocketTimeoutException ->
+            ApiException("Sin respuesta (tiempo agotado). Fuera de casa, activa Tailscale en el móvil.")
+        is java.net.ConnectException ->
+            ApiException("No se puede conectar. ¿Está encendida y con el agente en marcha?")
+        is java.net.UnknownHostException ->
+            ApiException("No encuentro \"${pi.host}\". Revisa la dirección o activa Tailscale en el móvil.")
+        else -> ApiException("Error de red: ${e.message ?: e.javaClass.simpleName}")
     }
 
     suspend fun status(): PiStatus = io {
@@ -238,6 +270,40 @@ class PiApi(private val pi: PiDevice) {
     suspend fun delete(path: String) = io {
         readJson(open("DELETE", "/api/files", mapOf("path" to path)))
         Unit
+    }
+
+    companion object {
+        private val currentHost = ThreadLocal<String>()
+        private val lastGood = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /** Empareja con una Pi usando su código de 6 cifras. Devuelve la identidad con el token. */
+        suspend fun pair(host: String, port: Int, code: String): PairResult = withContext(Dispatchers.IO) {
+            val h = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+            val conn = URL("http://$h:$port/api/pair?code=${Uri.encode(code.trim())}").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 15_000
+            conn.doOutput = true
+            conn.setFixedLengthStreamingMode(0)
+            try {
+                conn.outputStream.close()
+                val c = conn.responseCode
+                val text = (if (c < 400) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val o = try { JSONObject(text) } catch (e: Exception) { throw ApiException("Respuesta no válida (HTTP $c)") }
+                if (c >= 400) throw ApiException(o.optString("error", "Error HTTP $c"))
+                PairResult(
+                    token = o.getString("token"),
+                    name = o.optString("name"),
+                    hostname = o.optString("hostname"),
+                    tailscaleIp = o.optString("tailscale_ip").takeIf { it.isNotBlank() && it != "null" },
+                )
+            } catch (e: java.io.IOException) {
+                throw ApiException("No se puede conectar con la Pi: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                conn.disconnect()
+            }
+        }
     }
 
     private fun doubles(a: JSONArray?): List<Double> =
