@@ -7,6 +7,7 @@ App Android para controlar tus Raspberry Pi (Pi 400, Pi 3 B+ y Pi 3 A+) desde el
 - **Estado**: CPU por núcleo, temperatura, RAM, swap, disco, tiempo encendida, IPs, servicios y avisos de bajo voltaje o calor.
 - **Acciones**: botones para reiniciar, apagar o lanzar tus propios scripts (los defines tú en la Pi).
 - **Archivos**: navegar por las carpetas, descargar al móvil, subir desde el móvil, crear carpetas y borrar.
+- **Buscador**: encuentra tus Pi por Wi‑Fi (misma red) o por Bluetooth y las añade con un código de 6 cifras, sin escribir el token.
 - **Personalizable desde el móvil**: ocultas lo que no quieras ver, por separado en cada Pi.
 
 ```
@@ -38,11 +39,19 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
-Al terminar, el instalador te muestra la **dirección**, el **puerto** y el **token**. Apúntalos para la app.
+Al terminar, el instalador te muestra el **código de emparejado** (6 cifras), las direcciones, el puerto y el token. Puedes volver a verlos cuando quieras con:
+
+```bash
+saulet-pi-info
+```
 
 - No instala nada de pip: solo usa Python 3, que ya viene en Raspberry Pi OS. Así va bien también en la Pi 3 A+ de 512 MB.
 - Arranca solo con la Pi (servicio `saulet-pi`).
-- Solo acepta conexiones que llegan por Tailscale o desde la propia Pi. Desde tu WiFi o desde internet no responde.
+- Acepta conexiones por Tailscale y desde la red de casa (Wi‑Fi o cable). Desde internet no responde, salvo por Tailscale. Si solo quieres Tailscale, pon `"allow_lan": false` en la configuración.
+- En la red de casa la conexión no va cifrada (por Tailscale sí). Si alguien desconocido usa tu Wi‑Fi, desactiva `allow_lan`.
+- Contesta a las búsquedas de la app en la red de casa (puerto UDP 8766) y, si la Pi tiene Bluetooth, emite una señal con su nombre y direcciones. Ninguna de las dos lleva el token.
+- Si alguien prueba códigos de emparejado al azar, la Pi se bloquea 10 minutos tras 5 fallos.
+- Si no quieres la señal Bluetooth: `sudo ./install.sh --sin-bluetooth`.
 - Cada Pi tiene su propio token.
 
 Comandos útiles:
@@ -98,9 +107,15 @@ Pasa `SauletPiController.apk` al móvil y ábrelo. Android pedirá permiso para 
 
 ## 4. Usar la app
 
-1. Activa Tailscale en el móvil.
-2. Pulsa **Añadir Pi** y escribe el nombre, la dirección (`pi400` o `100.x.y.z`), el puerto (`8765`) y el token.
-3. Pulsa **Probar conexión** y luego **Guardar**.
+**Con el buscador (lo más fácil, estando en casa):**
+
+1. Pulsa la **lupa** de arriba. La app busca a la vez por Wi‑Fi y por Bluetooth. La primera vez te pide permiso para el Bluetooth.
+2. Toca la Pi que aparezca y escribe su **código de 6 cifras**.
+3. La app guarda la dirección de Tailscale (para fuera de casa) y la de casa, y usa la que responda.
+
+**A mano:** pulsa **Añadir Pi** y escribe la dirección (`100.x.y.z` o `pi400`), la de casa si quieres, el puerto (`8765`) y el token. Pulsa **Probar conexión** y luego **Guardar**.
+
+Fuera de casa, recuerda tener Tailscale activado en el móvil.
 
 En la lista ves cada Pi con un punto verde si responde, y su CPU, temperatura y RAM. Tócala para abrir las pestañas Estado, Acciones y Archivos. Si la mantienes pulsada, puedes editarla o quitarla.
 
@@ -122,7 +137,10 @@ Los cambios se guardan al momento. «Mostrar todo» lo devuelve todo a como esta
 | «No encuentro …» | Tailscale activado en el móvil; prueba con la IP `100.x.y.z` en lugar del nombre. |
 | «No se puede conectar» | La Pi está encendida, `systemctl status saulet-pi` y `tailscale status` en la Pi. |
 | «Token incorrecto» | Copia otra vez el token de `/opt/saulet-pi/config.json`. |
-| «Red no permitida» | Te estás conectando sin Tailscale (por ejemplo, con la IP de tu WiFi). |
+| «Red no permitida» | Te conectas desde una red que no es la de casa ni Tailscale (o tienes `allow_lan` desactivado). |
+| El buscador no encuentra nada | Móvil en la misma Wi‑Fi; algunos routers aíslan los aparatos («aislamiento de clientes»): entonces usa Bluetooth. |
+| Bluetooth no encuentra nada | Bluetooth del móvil encendido (en Android 11 o anterior, también la ubicación); en la Pi: `systemctl status saulet-pi-ble`. |
+| «Demasiados intentos» | Espera 10 minutos y mira el código con `saulet-pi-info`. |
 | Avisos de bajo voltaje | Fuente de alimentación floja, típico en la Pi 3. Usa la oficial. |
 
 ## Qué hay en cada carpeta
