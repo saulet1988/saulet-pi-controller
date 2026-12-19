@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo de Saulet Pi Controller: chip con S y ondas de señal -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:fillColor="#FFFFFF" android:pathData="M28,44h4a1,1 0,0 1,1,1v2a1,1 0,0 1,-1,1h-4a1,1 0,0 1,-1,-1v-2a1,1 0,0 1,1,-1zM28,52h4a1,1 0,0 1,1,1v2a1,1 0,0 1,-1,1h-4a1,1 0,0 1,-1,-1v-2a1,1 0,0 1,1,-1zM28,60h4a1,1 0,0 1,1,1v2a1,1 0,0 1,-1,1h-4a1,1 0,0 1,-1,-1v-2a1,1 0,0 1,1,-1zM76,52h4a1,1 0,0 1,1,1v2a1,1 0,0 1,-1,1h-4a1,1 0,0 1,-1,-1v-2a1,1 0,0 1,1,-1zM76,60h4a1,1 0,0 1,1,1v2a1,1 0,0 1,-1,1h-4a1,1 0,0 1,-1,-1v-2a1,1 0,0 1,1,-1zM45,77h2a1,1 0,0 1,1,1v4a1,1 0,0 1,-1,1h-2a1,1 0,0 1,-1,-1v-4a1,1 0,0 1,1,-1zM53,77h2a1,1 0,0 1,1,1v4a1,1 0,0 1,-1,1h-2a1,1 0,0 1,-1,-1v-4a1,1 0,0 1,1,-1zM61,77h2a1,1 0,0 1,1,1v4a1,1 0,0 1,-1,1h-2a1,1 0,0 1,-1,-1v-4a1,1 0,0 1,1,-1z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M40,38h28a7,7 0,0 1,7,7v25a7,7 0,0 1,-7,7h-28a7,7 0,0 1,-7,-7v-25a7,7 0,0 1,7,-7z" />
+        <path android:strokeColor="#B5174B" android:strokeWidth="5.5" android:strokeLineCap="round" android:pathData="M63,47C60,42 48,42 46.5,48C45,54 53,56 55.5,57C60,58.5 63.5,62 61.5,66.5C59,72 48,71.5 45,66.5" />
+        <path android:fillColor="#FFFFFF" android:pathData="M71.8,38a3.2,3.2 0,1 0,6.4,0a3.2,3.2 0,1 0,-6.4,0z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" android:pathData="M75,29A9,9 0,0 1,84,38" />
+        <path android:strokeColor="#BFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" android:pathData="M75,22A16,16 0,0 1,91,38" />
+    </group>
+</vector>

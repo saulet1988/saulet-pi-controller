@@ -1,0 +1,53 @@
+{
+  "name": "Pi 400",
+  "port": 8765,
+  "bind": "0.0.0.0",
+  "token": "CAMBIAR-POR-UN-TOKEN-LARGO",
+  "allowed_networks": ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"],
+  "files_root": "/home/pi",
+  "max_upload_mb": 2048,
+  "services": ["ssh", "tailscaled"],
+  "actions": [
+    {
+      "id": "reboot",
+      "label": "Reiniciar la Pi",
+      "group": "Sistema",
+      "command": "sleep 2 && sudo -n /usr/bin/systemctl reboot",
+      "background": true,
+      "confirm": true
+    },
+    {
+      "id": "shutdown",
+      "label": "Apagar la Pi",
+      "group": "Sistema",
+      "command": "sleep 2 && sudo -n /usr/bin/systemctl poweroff",
+      "background": true,
+      "confirm": true
+    },
+    {
+      "id": "disk",
+      "label": "Espacio en disco",
+      "group": "Información",
+      "command": "df -h /"
+    },
+    {
+      "id": "top",
+      "label": "Procesos que más consumen",
+      "group": "Información",
+      "command": "ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head -n 12"
+    },
+    {
+      "id": "update-check",
+      "label": "Ver actualizaciones pendientes",
+      "group": "Información",
+      "command": "apt list --upgradable 2>/dev/null | tail -n +2 | head -n 40",
+      "timeout": 120
+    },
+    {
+      "id": "mi-script",
+      "label": "Ejemplo: lanzar mi script",
+      "group": "Mis scripts",
+      "command": "echo 'Edita config.json para poner aquí tu propio comando'"
+    }
+  ]
+}
