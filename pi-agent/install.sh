@@ -19,6 +19,13 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 
 command -v python3 >/dev/null || { echo "Falta python3: sudo apt install python3" >&2; exit 1; }
 
+# Versión antigua con otro nombre: ocupa el mismo puerto, la quitamos.
+if [[ -f /etc/systemd/system/pi-remote.service ]]; then
+  echo "==> Quitando la versión antigua (pi-remote), que ocupa el mismo puerto"
+  systemctl disable --now pi-remote.service 2>/dev/null || true
+  rm -f /etc/systemd/system/pi-remote.service /etc/sudoers.d/pi-remote
+fi
+
 echo "==> Copiando el agente a $DEST"
 install -d -m 755 "$DEST"
 install -m 755 "$SRC/agent.py" "$DEST/agent.py"
@@ -138,11 +145,32 @@ if [[ -f /etc/systemd/system/saulet-pi-ble.service ]]; then
   systemctl enable --now saulet-pi-ble.service || true
   systemctl restart saulet-pi-ble.service || true
 fi
-sleep 1
+
+# Comprobamos de verdad que arranca y contesta.
+OK=0
+for i in 1 2 3 4 5 6; do
+  sleep 1
+  if systemctl is-active --quiet saulet-pi.service && \
+     python3 -c "import urllib.request,json,sys; p=json.load(open('$DEST/config.json'))['port']; urllib.request.urlopen(f'http://127.0.0.1:{p}/api/ping', timeout=2)" 2>/dev/null; then
+    OK=1; break
+  fi
+done
+if [[ $OK -ne 1 ]]; then
+  echo
+  echo "================================================================"
+  echo " ✗ El servicio saulet-pi NO ha arrancado. Este es el error:"
+  echo "----------------------------------------------------------------"
+  journalctl -u saulet-pi.service -n 25 --no-pager 2>/dev/null | tail -25 || true
+  echo "----------------------------------------------------------------"
+  echo " Prueba a mano:  sudo -u $RUN_USER SAULET_PI_CONFIG=$DEST/config.json python3 $DEST/agent.py"
+  echo " O ejecuta:      sudo ./diagnostico.sh   y manda lo que salga."
+  echo "================================================================"
+  exit 1
+fi
 
 echo
 echo "================================================================"
-echo " Saulet Pi Controller instalado y en marcha."
+echo " ✓ Saulet Pi Controller instalado y en marcha."
 echo " Señal Bluetooth: $BT_STATE"
 /usr/local/bin/saulet-pi-info
 if ! command -v tailscale >/dev/null; then

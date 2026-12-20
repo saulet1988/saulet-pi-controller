@@ -132,6 +132,8 @@ Los cambios se guardan al momento. «Mostrar todo» lo devuelve todo a como esta
 
 ## Si algo falla
 
+Si el agente no arranca, ejecuta en la Pi `sudo ./diagnostico.sh` (desde la carpeta `pi-agent`) y manda lo que salga. No muestra el token.
+
 | Mensaje en la app | Qué revisar |
 |---|---|
 | «No encuentro …» | Tailscale activado en el móvil; prueba con la IP `100.x.y.z` en lugar del nombre. |

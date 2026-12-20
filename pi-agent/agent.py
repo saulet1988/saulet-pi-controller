@@ -69,8 +69,15 @@ DEFAULT_CONFIG = {
 # --------------------------------------------------------------------------
 
 def load_config(path=CONFIG_PATH):
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        sys.exit(f"ERROR: no existe {path}. Vuelve a ejecutar: sudo ./install.sh")
+    except PermissionError:
+        sys.exit(f"ERROR: este usuario no puede leer {path}. Vuelve a ejecutar: sudo ./install.sh")
+    except ValueError as e:
+        sys.exit(f"ERROR: {path} tiene un fallo de formato ({e}). Revisa comas y comillas.")
     cfg = dict(DEFAULT_CONFIG)
     cfg.update(data)
     if not cfg.get("token") or len(cfg["token"]) < 16:
@@ -633,7 +640,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     cfg = load_config()
-    server = ThreadingHTTPServer((cfg["bind"], int(cfg["port"])), Handler)
+    try:
+        server = ThreadingHTTPServer((cfg["bind"], int(cfg["port"])), Handler)
+    except OSError as e:
+        if e.errno == 98:
+            sys.exit(f"ERROR: el puerto {cfg['port']} ya lo está usando otro programa "
+                     f"(¿una versión antigua, pi-remote?). Mira cuál con: sudo ss -ltnp | grep {cfg['port']}")
+        sys.exit(f"ERROR: no puedo abrir el puerto {cfg['port']}: {e}")
     server.daemon_threads = True
     server.cfg = cfg
     server.cpu = CpuSampler()
